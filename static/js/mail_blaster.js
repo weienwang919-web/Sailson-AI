@@ -135,6 +135,7 @@ async function uploadXlsx(file) {
   form.append('body_tpl', document.getElementById('body-tpl').value);
   form.append('signature_tpl', document.getElementById('signature-tpl').value);
   form.append('ocr', document.getElementById('use-ocr').checked ? '1' : '0');
+  form.append('allow_resend', document.getElementById('allow-resend').checked ? '1' : '0');
   form.append('replace_domain_enabled', domainSettings.replace_domain_enabled ? '1' : '0');
   form.append('replacement_domain', domainSettings.replacement_domain);
   form.append('file', file);
@@ -156,7 +157,8 @@ async function uploadXlsx(file) {
       (x.has_recipient ? '' : ' <span style="color:var(--warn)">没有「收件邮箱」列，用上面填的兜底值。</span>') +
       (x.no_image ? ` <span style="color:var(--warn)">其中 ${x.no_image} 行没有图片，` +
                     `需要在下面逐行点 📎 挂附件，否则不会发。</span>` : '') +
-      (short < 0 ? ` <span style="color:var(--warn)">账号不够，最后 ${-short} 行没配上账号。</span>` : '');
+      (short < 0 ? ` <span style="color:var(--warn)">账号不够，最后 ${-short} 行没配上账号。</span>` : '') +
+      (x.allow_resend ? ' <span style="color:var(--warn)">已允许重发：已发过的行也进了待发送列表，请核对后再发送。</span>' : '');
     renderReport(x);
     renderRows();
     ['pair-card', 'tpl-card', 'send-card'].forEach(id =>
@@ -170,6 +172,9 @@ async function uploadXlsx(file) {
 
 function renderReport(x) {
   const blocks = [];
+  if (x.allow_resend) blocks.push(
+    '<div class="smtp-resp"><strong>已允许重发。</strong>发送状态非空、以及发信记录里已有的行都进了待发送列表。' +
+    '原记录还在，发出去之后会再记一条。请核对后再点发送。</div>');
   if (x.skipped.length) blocks.push(
     `<div class="smtp-resp"><strong>跳过 ${x.skipped.length} 行（不会发）：</strong><br>` +
     x.skipped.map(s => `第 ${s.row} 行 —— ${esc(s.reason)}`).join('<br>') + '</div>');
