@@ -44,8 +44,9 @@
     <h2><span class="step-no">2</span> 导入 Excel</h2>
     <p class="hint">
       识别 <strong>图片 / name / id / number / 收件邮箱 / 发送状态</strong> 六列，图片直接嵌在单元格里。
-      表头不必在第一行。<strong>发送状态非空的行视为已发过，直接跳过</strong>；
+      表头不必在第一行。<strong>发送状态非空的行默认视为已发过，直接跳过</strong>；
       「收件邮箱 + id」在发信记录里出现过的也会自动跳过，所以同一份表可以反复导入。
+      缺收件邮箱的行始终不会发送。
     </p>
     <div class="drop" id="drop-xlsx">
       拖 .xlsx 到这里，或点击选择<br>
@@ -56,6 +57,15 @@
       <input type="checkbox" id="use-ocr" checked>
       <label for="use-ocr">name / id / number 为空时，用营业执照 OCR 自动补（后台识别，不阻塞页面）</label>
     </div>
+    <div class="checkline" style="margin-top:8px">
+      <input type="checkbox" id="allow-resend">
+      <label for="allow-resend">允许重发已发过的行</label>
+    </div>
+    <p class="hint" style="margin-top:4px;color:var(--warn)">
+      默认不勾选。勾选后，发送状态非空、以及发信记录里已有「收件邮箱 + id」的行都会重新进入待发送列表，
+      可以再发一次改正后的内容。原发信记录保留，发送成功后再记一条。
+      请只在确认要重发时勾选，否则同一封邮件会再发一遍。缺收件邮箱的行仍然不会发送。
+    </p>
     <div id="upload-info" class="hint" style="margin-top:10px"></div>
     <div id="excel-report"></div>
     <div id="ocr-box"></div>
@@ -180,7 +190,8 @@
       <button class="small" onclick="closeModal('history-modal')">关闭</button></div>
     <div class="modal-body">
       <p class="hint">
-        跨批次留存。<strong>「收件邮箱 + id」在这里出现过的行，重新导入时会被自动跳过</strong>。
+        跨批次留存。<strong>「收件邮箱 + id」在这里出现过的行，重新导入时默认会被自动跳过</strong>。
+        要再发一次改正后的内容，导入 Excel 时勾选「允许重发已发过的行」；旧记录会保留，发送成功后再追加一条。
       </p>
       <div class="row">
         <input type="text" id="hist-q" placeholder="搜收件人 / 素材 id / 名字 / 主题 / 发件邮箱"

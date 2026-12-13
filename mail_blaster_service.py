@@ -2264,12 +2264,16 @@ def _find_header(ws):
     return None, None
 
 
-def parse_material_xlsx(data: bytes) -> dict:
+def parse_material_xlsx(data: bytes, *, allow_resend: bool = False) -> dict:
     """解析素材 Excel。缺图/缺邮箱/已发过的行都会保留并注明原因，**不静默丢行**
     ——否则用户会以为漏发是工具吞了数据。
 
     缺图不是错：附件是素材的另一种形态，这类行走 notices 而不是 errors，
-    照常入队，等第 3 步挂上附件就能发。"""
+    照常入队，等第 3 步挂上附件就能发。
+
+    allow_resend 只放开「发送状态列非空」这一道。放开时必须走下面的正常解析，
+    不能只把 skip_reason 清掉就返回——那一行的图片和邮箱都还没抽出来，
+    改正后的素材会发不出去。缺邮箱等其它原因不在这里处理。"""
     try:
         wb = load_workbook(io.BytesIO(data))
     except Exception as exc:
@@ -2320,7 +2324,8 @@ def parse_material_xlsx(data: bytes) -> dict:
         label = next((v for v in variables.values() if v), "") or str(row_idx)
 
         # 发送状态列非空 = 发过了，丢弃。空才入队。
-        if status_raw:
+        # 允许重发时不在这里截断，落到下面把图片和邮箱照常抽出来。
+        if status_raw and not allow_resend:
             rows.append({"vars": variables, "image_bytes": None, "image_name": "",
                          "recipient": recipient_raw.lower(), "excel_row": row_idx,
                          "skip_reason": f"发送状态列已填「{status_raw}」，视为发过了"})
@@ -3436,11 +3441,17 @@ def create_job_from_excel(*, file_bytes: bytes, fallback_recipient: str = "", cc
                           subject_tpl: str = "", body_tpl: str = "", signature_tpl: str = "",
                           user_id=None, run_ocr: bool = True,
                           replace_domain_enabled: bool = False,
-                          replacement_domain: str = "") -> dict:
+                          replacement_domain: str = "",
+                          allow_resend: bool = False) -> dict:
     """从 Excel 建批次。已发过的行和缺邮箱的行不入队，都逐条点名。
 
     缺图的行**照常入队**：附件是素材的另一种形态，用户会在第 3 步给它挂文件。
-    图和附件都没有的判断留到 send_item —— 建批次这一刻还没到挂附件那一步。"""
+    图和附件都没有的判断留到 send_item —— 建批次这一刻还没到挂附件那一步。
+
+    allow_resend 只放开两道「视为已发过」：发信记录里的「收件邮箱 + id」，
+    以及 Excel「发送状态」列非空。缺邮箱、邮箱格式不对等其它跳过原因不动。
+    不删 mb_history。发送阶段本来就不按发信记录去重，重发成功后 record_send
+    会再插入一条，旧记录留着。"""
     # 发件账号这一关先过。解析 Excel 要抽图、要走 OCR 判断，几十行就是几秒钟，
     # 跑完才告诉人「没有能用的号」是白等——何况这两个错都跟 Excel 内容无关。
     replacement_domain = normalize_replacement_domain(replacement_domain)
@@ -3452,11 +3463,15 @@ def create_job_from_excel(*, file_bytes: bytes, fallback_recipient: str = "", cc
         label = "163" if replace_domain_enabled else "Hotmail"
         raise ValueError(f"当前模式没有已启用且测试通过的 {label} 账号，请先更新账号池状态")
 
-    parsed = parse_material_xlsx(file_bytes)
+    parsed = parse_material_xlsx(file_bytes, allow_resend=allow_resend)
 
-    history_hits = already_sent(
-        [(r.get("recipient") or fallback_recipient, (r["vars"].get("id") or ""))
-         for r in parsed["rows"] if not r.get("skip_reason")])
+    # 允许重发时不查、也不用这道去重。查了再忽略只会多扫一遍 mb_history，
+    # 而且容易让后面的人误以为命中仍然会拦。
+    history_hits = set()
+    if not allow_resend:
+        history_hits = already_sent(
+            [(r.get("recipient") or fallback_recipient, (r["vars"].get("id") or ""))
+             for r in parsed["rows"] if not r.get("skip_reason")])
 
     usable, skipped = [], []
     for row in parsed["rows"]:
@@ -3465,7 +3480,7 @@ def create_job_from_excel(*, file_bytes: bytes, fallback_recipient: str = "", cc
         if row.get("skip_reason"):
             skipped.append({"row": row["excel_row"], "reason": row["skip_reason"]})
             continue
-        if (target, material_id) in history_hits:
+        if not allow_resend and (target, material_id) in history_hits:
             skipped.append({"row": row["excel_row"],
                             "reason": f"库里已有发送记录：{material_id} → {target}"})
             continue
@@ -3532,6 +3547,7 @@ def create_job_from_excel(*, file_bytes: bytes, fallback_recipient: str = "", cc
         # 再在这里说一遍「照常导入」，数字对不上，人会去表里找不存在的行。
         "notices": [n["text"] for n in parsed["notices"] if n["row"] in imported_rows],
         "no_image": sum(1 for r in usable if not r["image_bytes"]),
+        "allow_resend": bool(allow_resend),
     }
     return payload
 
